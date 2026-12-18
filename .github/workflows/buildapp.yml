@@ -17,8 +17,8 @@ on:
         required: true
         type: string
       decrypted_youtube_url:
-        description: "Direct URL of the decrypted YouTube IPA"
-        default: ""
+        description: "Direct URL of the decrypted YouTube IPA, or draft to use the one in this repository's draft release"
+        default: "draft"
         required: true
         type: string
       bundle_id:
@@ -114,12 +114,12 @@ on:
         type: boolean
       YTABConfig:
         description: "YTABConfig: YouTube's hidden test settings"
-        default: true
+        default: false
         required: false
         type: boolean
       YTIcons:
         description: "YTIcons: lists YouTube's icons, for developers"
-        default: true
+        default: false
         required: false
         type: boolean
       YTClassicVideoQuality:
@@ -129,7 +129,7 @@ on:
         type: boolean
       FLEX:
         description: "FLEX: inspects the app, for developers"
-        default: true
+        default: false
         required: false
         type: boolean
 concurrency:
@@ -240,13 +240,19 @@ jobs:
       - name: Hash YT ipa url
         run: |
           URL_YT="$(jq -r '.inputs.decrypted_youtube_url' $GITHUB_EVENT_PATH)"
-          echo ::add-mask::$URL_YT
+          [ "$URL_YT" = "draft" ] || echo "::add-mask::$URL_YT"
           echo URL_YT=$URL_YT >> $GITHUB_ENV
 
       - name: Prepare YouTube iPA
         id: prepare_youtube
         run: |
-          wget "$YOUTUBE_URL" --quiet -O main/YouTube.ipa
+          if [ "$YOUTUBE_URL" = "draft" ]; then
+            asset_id="$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=50" --jq '[.[] | select(.draft) | .assets[] | select(.name | startswith("com.google.ios.youtube-") and endswith(".ipa"))][0].id // empty')"
+            [ -n "$asset_id" ] || { echo "::error::No YouTube IPA found in a draft release"; exit 1; }
+            gh api -H "Accept: application/octet-stream" "repos/$GITHUB_REPOSITORY/releases/assets/$asset_id" > main/YouTube.ipa
+          else
+            wget "$YOUTUBE_URL" --quiet -O main/YouTube.ipa
+          fi
           cd main
           mv YouTube.ipa YouTube.zip
           unzip -q YouTube.zip
@@ -256,6 +262,7 @@ jobs:
 
         env:
           YOUTUBE_URL: ${{ env.URL_YT }}
+          GH_TOKEN: ${{ github.token }}
 
       - name: Restore FFmpegKit cache
         id: ffmpeg_cache
